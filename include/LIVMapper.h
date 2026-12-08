@@ -171,9 +171,11 @@ public:
   string baro_source;
   double baro_sea_level_pressure = 101325.0;
   bool baro_init_ref_en = false;
-  // Set on the first baro reading when baro.init_ref_en is true (NaN until then):
+  // Set on the first baro reading when baro.init_ref_en is true:
   // alt_offset = h_first - (pos_end + rot_end*baro_extrinT)_z, added to all later h.
-  double baro_alt_offset_ = std::numeric_limits<double>::quiet_NaN();
+  // (Explicit flag instead of a NaN sentinel: more robust across TUs.)
+  bool baro_alt_offset_set_ = false;
+  double baro_alt_offset_ = 0.0;
   double baro_noise = 1.0, baro_min_noise = 0.01, baro_max_residual = 5.0;
   double mag_declination_deg = 0.0;
   double mag_noise = 0.01, mag_min_noise = 0.001, mag_min_field = 1e-6, mag_max_residual = 1.0;

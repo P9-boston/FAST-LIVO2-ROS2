@@ -1230,7 +1230,7 @@ AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
         // Residual gate against the current state, component-wise: every axis of
         // |p_gps_enu - (pos_end + rot_end*t_gps)| must be <= gps.max_residual, else skip this fix.
         const V3D r_gps = p_gps_enu - (_state.pos_end + _state.rot_end * gps_t_body);
-        if (std::fabs(r_gps[0]) <= gps_max_residual && std::fabs(r_gps[1]) <= gps_max_residual &&
+        if (r_gps.allFinite() && std::fabs(r_gps[0]) <= gps_max_residual && std::fabs(r_gps[1]) <= gps_max_residual &&
             std::fabs(r_gps[2]) <= gps_max_residual)
         {
           // Noise: R_gps = diag(position_covariance[0],[4],[8]) when the covariance type is
@@ -1269,7 +1269,7 @@ AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
     {
       // Anchor the baro altitude to the current estimated height on the first reading,
       // so the measurement is relative to the start height; added to every h.
-      if (std::isnan(baro_alt_offset_)) baro_alt_offset_ = h - h_pred;
+      if (!baro_alt_offset_set_) { baro_alt_offset_ = h - h_pred; baro_alt_offset_set_ = true; }
       h += baro_alt_offset_;
     }
     // Variance: linearized dh/dp = -1/(rho*g) with rho = 1.225 kg/m^3 (sea-level density),
@@ -1279,7 +1279,7 @@ AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
     double var_h = (baro_newest->variance > 0.0) ? baro_newest->variance / ((rho * g) * (rho * g)) : baro_noise;
     if (var_h < baro_min_noise) var_h = baro_min_noise;
     // Gate against the predicted height so n_aux in StateEstimation stays consistent.
-    if (std::fabs(h - h_pred) <= baro_max_residual)
+    if (std::isfinite(h) && std::fabs(h - h_pred) <= baro_max_residual)
     {
       aux.has_baro = true;
       aux.h_baro = h;
@@ -1310,7 +1310,7 @@ AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
     // intentionally left minimal / as a follow-up).
     double var_yaw = mag_noise;
     if (var_yaw < mag_min_noise) var_yaw = mag_min_noise;
-    if (horiz_norm > mag_min_field && std::fabs(r) <= mag_max_residual)
+    if (std::isfinite(r) && horiz_norm > mag_min_field && std::fabs(r) <= mag_max_residual)
     {
       aux.has_mag = true;
       aux.yaw_mag = yaw_meas;
