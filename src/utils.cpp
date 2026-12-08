@@ -51,3 +51,11 @@ Eigen::Vector3d llaToEnu(double lat_deg, double lon_deg, double alt_m,
                         std::cos(lat0) * std::cos(lon0),  std::cos(lat0) * std::sin(lon0), std::sin(lat0);
     return rot_ecef_to_enu * (ecef - ecef0);
 }
+
+// Wrap an angle to (-pi, pi].
+double wrapToPi(double angle) {
+    constexpr double kPi = 3.14159265358979323846;
+    double a = std::fmod(angle + kPi, 2.0 * kPi);
+    if (a < 0.0) a += 2.0 * kPi;
+    return a - kPi;
+}

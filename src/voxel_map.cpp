@@ -548,7 +548,7 @@ void VoxelMapManager::StateEstimation(StatesGroup &state_propagat)
 void VoxelMapManager::appendAuxResiduals(const StatesGroup &state_propagat, Eigen::MatrixXd &Hsub, Eigen::MatrixXd &Hsub_T_R_inv,
                                          Eigen::VectorXd &R_inv, Eigen::VectorXd &meas_vec, int row_start)
 {
-  // GPS (3 rows) and mag (1 row) residuals are added by later commits; baro is done here.
+  // GPS (3 rows) residuals are added by a later commit; baro and mag are done here.
   if (aux_meas_.has_baro)
   {
     // Barometric altimeter: 1-row residual on the z component of the baro position.
@@ -567,6 +567,28 @@ void VoxelMapManager::appendAuxResiduals(const StatesGroup &state_propagat, Eige
     Hsub.row(row) << A[0], A[1], A[2], -e_z[0], -e_z[1], -e_z[2];
     Hsub_T_R_inv.col(row) << A[0] * R_inv(row), A[1] * R_inv(row), A[2] * R_inv(row), -e_z[0] * R_inv(row), -e_z[1] * R_inv(row),
         -e_z[2] * R_inv(row);
+    meas_vec(row) = -r;
+  }
+  if (aux_meas_.has_mag)
+  {
+    // Magnetic compass: 1-row yaw residual r = wrapToPi(yaw_mag - psi(R)), psi(R) = atan2(R(1,0), R(0,0)).
+    // Rows are laid out in the same order as n_aux in StateEstimation: gps (3, later commit),
+    // then baro (1), then mag (1).
+    const int row = row_start + (aux_meas_.has_gps ? 3 : 0) + (aux_meas_.has_baro ? 1 : 0);
+    const M3D R = state_propagat.rot_end;
+    const double R00 = R(0, 0), R10 = R(1, 0), R01 = R(0, 1), R11 = R(1, 1), R02 = R(0, 2), R12 = R(1, 2);
+    const double yaw = std::atan2(R10, R00);
+    const double r = wrapToPi(aux_meas_.yaw_mag - yaw);
+    // With the right SO(3) update R <- R*Exp(dth) and psi = atan2(R10, R00):
+    //   d(psi)/d(dth) = [0, (R10*R02 - R00*R12), (R00*R11 - R10*R01)] / (R00^2 + R10^2)
+    // (verified numerically against finite differences of psi(R*Exp(dth))); since
+    // r = yaw_mag - psi(R) with yaw_mag state-independent, H = dr/dx = [-d(psi)/d(dth), 0,0,0]
+    // (1x6, cols = [dth, dp]) and meas_vec = -r per the convention of the ptpl loop above.
+    const double denom = R00 * R00 + R10 * R10;
+    const V3D dpsi(0.0, (R10 * R02 - R00 * R12) / denom, (R00 * R11 - R10 * R01) / denom);
+    R_inv(row) = 1.0 / aux_meas_.var_mag;
+    Hsub.row(row) << -dpsi[0], -dpsi[1], -dpsi[2], 0.0, 0.0, 0.0;
+    Hsub_T_R_inv.col(row) << -dpsi[0] * R_inv(row), -dpsi[1] * R_inv(row), -dpsi[2] * R_inv(row), 0.0, 0.0, 0.0;
     meas_vec(row) = -r;
   }
 }

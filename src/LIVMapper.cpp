@@ -1139,11 +1139,13 @@ void LIVMapper::mag_cbk(const sensor_msgs::msg::MagneticField::ConstSharedPtr &m
 AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
 {
   // Drain all buffered aux messages with stamp <= t_end, keeping the newest per sensor,
-  // then convert/gate. GPS and mag conversion lands in later commits; baro is done here.
+  // then convert/gate. GPS conversion lands in a later commit; baro and mag are done here.
   AuxMeasurement aux;
   if (!gps_en && !baro_en && !mag_en) return aux;
   sensor_msgs::msg::FluidPressure::ConstSharedPtr baro_newest;
   double baro_newest_t = 0.0;
+  sensor_msgs::msg::MagneticField::ConstSharedPtr mag_newest;
+  double mag_newest_t = 0.0;
   mtx_buffer.lock();
   while (!gps_buffer.empty() && gps_time_buffer.front() <= t_end)
   {
@@ -1161,6 +1163,8 @@ AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
   }
   while (!mag_buffer.empty() && mag_time_buffer.front() <= t_end)
   {
+    mag_newest = mag_buffer.front();
+    mag_newest_t = mag_time_buffer.front();
     aux.t = mag_time_buffer.front();
     mag_buffer.pop_front();
     mag_time_buffer.pop_front();
@@ -1202,6 +1206,37 @@ AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
       aux.h_baro = h;
       aux.var_baro = var_h;
       aux.t = baro_newest_t;
+    }
+  }
+
+  if (mag_en && mag_newest)
+  {
+    M3D mag_R_imu = M3D::Identity();
+    if (mag_extrinR.size() >= 9) mag_R_imu << MAT_FROM_ARRAY(mag_extrinR);
+    // Body-frame magnetic field -> IMU frame (mag.extrinsic_R) -> world frame (rot_end).
+    const V3D m_body(mag_newest->magnetic_field.x, mag_newest->magnetic_field.y, mag_newest->magnetic_field.z);
+    const V3D m_world = _state.rot_end * (mag_R_imu * m_body);
+    // 2-axis compass: heading from the horizontal (x, y) components only, i.e. it assumes
+    // small roll/pitch. A tilt-compensated heading (using the full 3D field to remove the
+    // roll/pitch projection) is a documented follow-up.
+    const double declination = mag_declination_deg * M_PI / 180.0; // mag.declination_deg [deg] -> [rad]
+    const double yaw_meas = std::atan2(m_world[1], m_world[0]) + declination;
+    // Gate on horizontal field strength (rejects near-vertical fields / magnetic disturbances).
+    const double horiz_norm = std::sqrt(m_world[0] * m_world[0] + m_world[1] * m_world[1]);
+    // Gate against the predicted yaw (yaw(R) = atan2(R(1,0), R(0,0))) so n_aux in
+    // StateEstimation stays consistent with the residual gate applied there.
+    const double yaw_pred = std::atan2(_state.rot_end(1, 0), _state.rot_end(0, 0));
+    const double r = wrapToPi(yaw_meas - yaw_pred);
+    // Variance: mag.noise [rad^2] floored by mag.min_noise (magnetic_field_covariance mapping
+    // intentionally left minimal / as a follow-up).
+    double var_yaw = mag_noise;
+    if (var_yaw < mag_min_noise) var_yaw = mag_min_noise;
+    if (horiz_norm > mag_min_field && std::fabs(r) <= mag_max_residual)
+    {
+      aux.has_mag = true;
+      aux.yaw_mag = yaw_meas;
+      aux.var_mag = var_yaw;
+      aux.t = mag_newest_t;
     }
   }
   return aux;

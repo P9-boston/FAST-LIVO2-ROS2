@@ -20,6 +20,9 @@ std::vector<int> convertToIntVectorSafe(const std::vector<int64_t>& int64_vector
 Eigen::Vector3d llaToEnu(double lat_deg, double lon_deg, double alt_m,
                          double origin_lat_deg, double origin_lon_deg, double origin_alt_m);
 
+// Wrap an angle to (-pi, pi]. Used by the optional compass (mag) yaw residual and later by GPS.
+double wrapToPi(double angle);
+
 inline double stamp2Sec(const builtin_interfaces::msg::Time& stamp)
 {
     return rclcpp::Time(stamp).seconds();
