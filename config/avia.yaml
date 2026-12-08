@@ -69,6 +69,48 @@
       imu_rate_odom: false
       gravity_align_en: false
 
+    # Optional auxiliary sensors — all disabled by default (no behavior change).
+    gps:
+      enable: false
+      topic: "/fix"
+      time_offset: 0.0
+      extrinsic_T: [0.0, 0.0, 0.0] # IMU -> GPS antenna lever arm, body frame [m]
+      set_origin_on_first_fix: true
+      origin_lat: 0.0
+      origin_lon: 0.0
+      origin_alt: 0.0
+      init_position_en: false
+      min_fix_status: 0
+      max_std: 5.0
+      noise: [1.0, 1.0, 1.0] # m^2, used when NavSatFix position_covariance is unknown
+      min_noise: 0.01
+      max_residual: 20.0
+
+    baro:
+      enable: false
+      topic: "/pressure"
+      time_offset: 0.0
+      source: "fluid_pressure"
+      sea_level_pressure: 101325.0 # Pa
+      init_ref_en: false
+      extrinsic_T: [0.0, 0.0, 0.0] # IMU -> baro lever arm, body frame [m]
+      noise: 1.0 # m^2
+      min_noise: 0.01
+      max_residual: 5.0
+
+    mag:
+      enable: false
+      topic: "/mag"
+      time_offset: 0.0
+      declination_deg: 0.0
+      extrinsic_R: [1.0, 0.0, 0.0,
+                    0.0, 1.0, 0.0,
+                    0.0, 0.0, 1.0] # mag -> IMU rotation
+      noise: 0.01 # rad^2
+      min_noise: 0.001
+      min_field: 0.000001 # Tesla, min horizontal field norm to accept a reading
+      max_residual: 1.0 # rad
+
     publish:
       dense_map_en: true
       pub_effect_point_en: false 

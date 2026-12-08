@@ -21,6 +21,9 @@ which is included as part of this source code package.
 #include <tf2_ros/transform_broadcaster.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <nav_msgs/msg/path.hpp>
+#include <sensor_msgs/msg/nav_sat_fix.hpp>
+#include <sensor_msgs/msg/fluid_pressure.hpp>
+#include <sensor_msgs/msg/magnetic_field.hpp>
 #include <vikit/camera_loader.h>
 
 class LIVMapper
@@ -49,10 +52,17 @@ public:
   void RGBpointBodyToWorld(PointType const *const pi, PointType *const po);
   // About 1 s of scans and images, 10 s of IMU at 200 Hz.
   static constexpr size_t MAX_LIDAR_BUFFER = 10, MAX_IMG_BUFFER = 10, MAX_IMU_BUFFER = 2000;
+  // Bounded buffers for the optional aux sensors (GPS / baro / compass).
+  static constexpr size_t MAX_GPS_BUFFER = 100, MAX_BARO_BUFFER = 100, MAX_MAG_BUFFER = 100;
   void warnDropped(const char *what);
   void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg);
   void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstSharedPtr &msg_in);
   void imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr &msg_in);
+  void gps_cbk(const sensor_msgs::msg::NavSatFix::ConstSharedPtr &msg_in);
+  void baro_cbk(const sensor_msgs::msg::FluidPressure::ConstSharedPtr &msg_in);
+  void mag_cbk(const sensor_msgs::msg::MagneticField::ConstSharedPtr &msg_in);
+  // Drains buffered aux messages with stamp <= t_end into an AuxMeasurement (newest per sensor).
+  AuxMeasurement collectAuxMeasurements(double t_end);
   void img_cbk(const sensor_msgs::msg::Image::ConstSharedPtr &msg_in);
   void publish_img_rgb(const image_transport::Publisher &pubImage, VIOManagerPtr vio_manager);
   void publish_frame_world(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr &pubLaserCloudFullRes, VIOManagerPtr vio_manager);
@@ -128,12 +138,36 @@ public:
   deque<sensor_msgs::msg::Imu::ConstSharedPtr> imu_buffer;
   deque<cv::Mat> img_buffer;
   deque<double> img_time_buffer;
+  // Optional aux sensors (raw messages only in this scaffolding; conversion comes later)
+  deque<sensor_msgs::msg::NavSatFix::ConstSharedPtr> gps_buffer;
+  deque<double> gps_time_buffer;
+  deque<sensor_msgs::msg::FluidPressure::ConstSharedPtr> baro_buffer;
+  deque<double> baro_time_buffer;
+  deque<sensor_msgs::msg::MagneticField::ConstSharedPtr> mag_buffer;
+  deque<double> mag_time_buffer;
   vector<pointWithVar> _pv_list;
   vector<double> extrinT;
   vector<double> extrinR;
   vector<double> cameraextrinT;
   vector<double> cameraextrinR;
   int IMG_POINT_COV;
+
+  // Optional aux sensors (GPS / baro / compass) — all disabled by default
+  bool gps_en = false, baro_en = false, mag_en = false;
+  string gps_topic, baro_topic, mag_topic;
+  double gps_time_offset = 0.0, baro_time_offset = 0.0, mag_time_offset = 0.0;
+  vector<double> gps_extrinT, baro_extrinT, mag_extrinR;
+  double gps_origin_lat = 0.0, gps_origin_lon = 0.0, gps_origin_alt = 0.0;
+  bool gps_set_origin_on_first_fix = false, gps_init_position_en = false;
+  int gps_min_fix_status = 0;
+  double gps_max_std = 5.0, gps_min_noise = 0.01, gps_max_residual = 20.0;
+  vector<double> gps_noise;
+  string baro_source;
+  double baro_sea_level_pressure = 101325.0;
+  bool baro_init_ref_en = false;
+  double baro_noise = 1.0, baro_min_noise = 0.01, baro_max_residual = 5.0;
+  double mag_declination_deg = 0.0;
+  double mag_noise = 0.01, mag_min_noise = 0.001, mag_min_field = 1e-6, mag_max_residual = 1.0;
 
   PointCloudXYZI::Ptr visual_sub_map;
   PointCloudXYZI::Ptr feats_undistort;
@@ -169,6 +203,10 @@ public:
   std::shared_ptr<rclcpp::SubscriptionBase> sub_pcl;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr sub_imu;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_img;
+  // Optional aux sensor subscribers (created only when the matching enable flag is true)
+  rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr sub_gps;
+  rclcpp::Subscription<sensor_msgs::msg::FluidPressure>::SharedPtr sub_baro;
+  rclcpp::Subscription<sensor_msgs::msg::MagneticField>::SharedPtr sub_mag;
   // Compressed image subscriber
   rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr sub_img_compressed;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;

@@ -435,10 +435,14 @@ void VoxelMapManager::StateEstimation(StatesGroup &state_propagat)
 
     /*** Computation of Measuremnt Jacobian matrix H and measurents covarience
      * ***/
-    MatrixXd Hsub(effct_feat_num_, 6);
-    MatrixXd Hsub_T_R_inv(6, effct_feat_num_);
-    VectorXd R_inv(effct_feat_num_);
-    VectorXd meas_vec(effct_feat_num_);
+    // Optional aux sensor rows (GPS 3 / baro 1 / mag 1); n_aux == 0 when all are
+    // disabled, in which case the matrices below are sized exactly as before.
+    int n_aux = (aux_meas_.has_gps ? 3 : 0) + (aux_meas_.has_baro ? 1 : 0) + (aux_meas_.has_mag ? 1 : 0);
+    int total_feat_num = effct_feat_num_ + n_aux;
+    MatrixXd Hsub(total_feat_num, 6);
+    MatrixXd Hsub_T_R_inv(6, total_feat_num);
+    VectorXd R_inv(total_feat_num);
+    VectorXd meas_vec(total_feat_num);
     meas_vec.setZero();
     for (int i = 0; i < effct_feat_num_; i++)
     {
@@ -485,10 +489,12 @@ void VoxelMapManager::StateEstimation(StatesGroup &state_propagat)
           ptpl_list_[i].normal_[1] * R_inv(i), ptpl_list_[i].normal_[2] * R_inv(i);
       meas_vec(i) = -ptpl_list_[i].dis_to_plane_;
     }
+    // Append optional GPS/baro/mag residual rows after the point-to-plane rows (no-op when n_aux == 0)
+    appendAuxResiduals(state_propagat, Hsub, Hsub_T_R_inv, R_inv, meas_vec, effct_feat_num_);
     EKF_stop_flg = false;
     flg_EKF_converged = false;
     /*** Iterative Kalman Filter Update ***/
-    MatrixXd K(DIM_STATE, effct_feat_num_);
+    MatrixXd K(DIM_STATE, total_feat_num);
     // auto &&Hsub_T = Hsub.transpose();
     auto &&HTz = Hsub_T_R_inv * meas_vec;
     // fout_dbg<<"HTz: "<<HTz<<endl;
@@ -537,6 +543,19 @@ void VoxelMapManager::StateEstimation(StatesGroup &state_propagat)
 
   // cout << "[ Mapping ] ekf_time: " << ekf_time << "s, build_residual_time: " << build_residual_time << "s" << endl;
   // cout << "[ Mapping ] ave_ekf_time: " << ave_ekf_time << "s, ave_build_residual_time: " << ave_build_residual_time << "s" << endl;
+}
+
+void VoxelMapManager::appendAuxResiduals(const StatesGroup &state_propagat, Eigen::MatrixXd &Hsub, Eigen::MatrixXd &Hsub_T_R_inv,
+                                         Eigen::VectorXd &R_inv, Eigen::VectorXd &meas_vec, int row_start)
+{
+  // Scaffolding commit only: aux_meas_.has_* are all false here, so there is nothing to append.
+  // GPS (3 rows), baro (1 row) and mag (1 row) residuals are added by later commits.
+  (void)state_propagat;
+  (void)Hsub;
+  (void)Hsub_T_R_inv;
+  (void)R_inv;
+  (void)meas_vec;
+  (void)row_start;
 }
 
 void VoxelMapManager::TransformLidar(const Eigen::Matrix3d rot, const Eigen::Vector3d t, const PointCloudXYZI::Ptr &input_cloud,

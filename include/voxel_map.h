@@ -184,6 +184,35 @@ public:
 
 void loadVoxelConfig(rclcpp::Node::SharedPtr &node, VoxelMapConfig &voxel_config);
 
+// Optional auxiliary measurements (GPS / baro / compass), collected by LIVMapper
+// and consumed once per LIO update. All has_* default to false: when the aux
+// sensors are disabled no rows are appended and the EKF is numerically identical.
+struct AuxMeasurement
+{
+  bool has_gps = false;
+  V3D p_gps = V3D::Zero();   // GPS antenna position in world (ENU) frame [m]
+  M3D R_gps = M3D::Identity(); // GPS position covariance (ENU) [m^2]
+  bool has_baro = false;
+  double h_baro = 0.0;       // barometric altitude [m]
+  double var_baro = 1.0;     // altitude variance [m^2]
+  bool has_mag = false;
+  double yaw_mag = 0.0;      // compass heading (world frame) [rad]
+  double var_mag = 1.0;      // heading variance [rad^2]
+  double t = 0.0;            // measurement time (lidar time frame)
+};
+
+// Aux sensor configuration mirrored from LIVMapper (extrinsics / noise / gates / enables)
+struct AuxConfig
+{
+  bool gps_en = false, baro_en = false, mag_en = false;
+  V3D gps_extrinT = V3D::Zero();   // IMU -> GPS antenna lever arm, body frame [m]
+  V3D baro_extrinT = V3D::Zero();  // IMU -> baro lever arm, body frame [m]
+  M3D mag_extrinR = M3D::Identity(); // mag -> IMU rotation
+  double gps_noise = 1.0, gps_min_noise = 0.01, gps_max_std = 5.0, gps_max_residual = 20.0;
+  double baro_noise = 1.0, baro_min_noise = 0.01, baro_max_residual = 5.0;
+  double mag_noise = 0.01, mag_min_noise = 0.001, mag_min_field = 1e-6, mag_max_residual = 1.0;
+};
+
 class VoxelMapManager
 {
 public:
@@ -217,6 +246,9 @@ public:
   std::vector<pointWithVar> pv_list_;
   std::vector<PointToPlane> ptpl_list_;
 
+  AuxMeasurement aux_meas_; // newest aux measurements for the current LIO update (all has_* false when disabled)
+  AuxConfig aux_cfg_;       // aux sensor extrinsics / noise / gates / enables, set from LIVMapper
+
   VoxelMapManager(VoxelMapConfig &config_setting, std::unordered_map<VOXEL_LOCATION, VoxelOctoTree *> &voxel_map)
       : config_setting_(config_setting), voxel_map_(voxel_map)
   {
@@ -227,6 +259,10 @@ public:
   };
 
   void StateEstimation(StatesGroup &state_propagat);
+  // Appends GPS/baro/mag residual rows to Hsub/Hsub_T_R_inv/R_inv/meas_vec starting at row_start.
+  // No-op in the scaffolding commit (aux_meas_.has_* are all false); filled in by later commits.
+  void appendAuxResiduals(const StatesGroup &state_propagat, Eigen::MatrixXd &Hsub, Eigen::MatrixXd &Hsub_T_R_inv,
+                          Eigen::VectorXd &R_inv, Eigen::VectorXd &meas_vec, int row_start);
   void TransformLidar(const Eigen::Matrix3d rot, const Eigen::Vector3d t, const PointCloudXYZI::Ptr &input_cloud,
                       pcl::PointCloud<pcl::PointXYZI>::Ptr &trans_cloud);
 

@@ -125,6 +125,44 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr &node)
   try_declare.template operator()<bool>("publish.pub_effect_point_en", false);
   try_declare.template operator()<bool>("publish.dense_map_en", false);
 
+  // Optional aux sensors (GPS / baro / compass) — all disabled by default, so old
+  // yamls without these sections keep working and behave identically.
+  try_declare.template operator()<bool>("gps.enable", false);
+  try_declare.template operator()<std::string>("gps.topic", "/fix");
+  try_declare.template operator()<double>("gps.time_offset", 0.0);
+  try_declare.template operator()<vector<double>>("gps.extrinsic_T", vector<double>{0.0, 0.0, 0.0});
+  try_declare.template operator()<bool>("gps.set_origin_on_first_fix", false);
+  try_declare.template operator()<double>("gps.origin_lat", 0.0);
+  try_declare.template operator()<double>("gps.origin_lon", 0.0);
+  try_declare.template operator()<double>("gps.origin_alt", 0.0);
+  try_declare.template operator()<bool>("gps.init_position_en", false);
+  try_declare.template operator()<int>("gps.min_fix_status", 0);
+  try_declare.template operator()<double>("gps.max_std", 5.0);
+  try_declare.template operator()<vector<double>>("gps.noise", vector<double>{1.0, 1.0, 1.0});
+  try_declare.template operator()<double>("gps.min_noise", 0.01);
+  try_declare.template operator()<double>("gps.max_residual", 20.0);
+
+  try_declare.template operator()<bool>("baro.enable", false);
+  try_declare.template operator()<std::string>("baro.topic", "/pressure");
+  try_declare.template operator()<double>("baro.time_offset", 0.0);
+  try_declare.template operator()<std::string>("baro.source", "fluid_pressure");
+  try_declare.template operator()<double>("baro.sea_level_pressure", 101325.0);
+  try_declare.template operator()<bool>("baro.init_ref_en", false);
+  try_declare.template operator()<vector<double>>("baro.extrinsic_T", vector<double>{0.0, 0.0, 0.0});
+  try_declare.template operator()<double>("baro.noise", 1.0);
+  try_declare.template operator()<double>("baro.min_noise", 0.01);
+  try_declare.template operator()<double>("baro.max_residual", 5.0);
+
+  try_declare.template operator()<bool>("mag.enable", false);
+  try_declare.template operator()<std::string>("mag.topic", "/mag");
+  try_declare.template operator()<double>("mag.time_offset", 0.0);
+  try_declare.template operator()<double>("mag.declination_deg", 0.0);
+  try_declare.template operator()<vector<double>>("mag.extrinsic_R", vector<double>{1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0});
+  try_declare.template operator()<double>("mag.noise", 0.01);
+  try_declare.template operator()<double>("mag.min_noise", 0.001);
+  try_declare.template operator()<double>("mag.min_field", 1e-6);
+  try_declare.template operator()<double>("mag.max_residual", 1.0);
+
   // get parameter
   this->node->get_parameter("common.lid_topic", lid_topic);
   this->node->get_parameter("common.imu_topic", imu_topic);
@@ -184,6 +222,42 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr &node)
   this->node->get_parameter("publish.pub_scan_num", pub_scan_num);
   this->node->get_parameter("publish.pub_effect_point_en", pub_effect_point_en);
   this->node->get_parameter("publish.dense_map_en", dense_map_en);
+
+  this->node->get_parameter("gps.enable", gps_en);
+  this->node->get_parameter("gps.topic", gps_topic);
+  this->node->get_parameter("gps.time_offset", gps_time_offset);
+  this->node->get_parameter("gps.extrinsic_T", gps_extrinT);
+  this->node->get_parameter("gps.set_origin_on_first_fix", gps_set_origin_on_first_fix);
+  this->node->get_parameter("gps.origin_lat", gps_origin_lat);
+  this->node->get_parameter("gps.origin_lon", gps_origin_lon);
+  this->node->get_parameter("gps.origin_alt", gps_origin_alt);
+  this->node->get_parameter("gps.init_position_en", gps_init_position_en);
+  this->node->get_parameter("gps.min_fix_status", gps_min_fix_status);
+  this->node->get_parameter("gps.max_std", gps_max_std);
+  this->node->get_parameter("gps.noise", gps_noise);
+  this->node->get_parameter("gps.min_noise", gps_min_noise);
+  this->node->get_parameter("gps.max_residual", gps_max_residual);
+
+  this->node->get_parameter("baro.enable", baro_en);
+  this->node->get_parameter("baro.topic", baro_topic);
+  this->node->get_parameter("baro.time_offset", baro_time_offset);
+  this->node->get_parameter("baro.source", baro_source);
+  this->node->get_parameter("baro.sea_level_pressure", baro_sea_level_pressure);
+  this->node->get_parameter("baro.init_ref_en", baro_init_ref_en);
+  this->node->get_parameter("baro.extrinsic_T", baro_extrinT);
+  this->node->get_parameter("baro.noise", baro_noise);
+  this->node->get_parameter("baro.min_noise", baro_min_noise);
+  this->node->get_parameter("baro.max_residual", baro_max_residual);
+
+  this->node->get_parameter("mag.enable", mag_en);
+  this->node->get_parameter("mag.topic", mag_topic);
+  this->node->get_parameter("mag.time_offset", mag_time_offset);
+  this->node->get_parameter("mag.declination_deg", mag_declination_deg);
+  this->node->get_parameter("mag.extrinsic_R", mag_extrinR);
+  this->node->get_parameter("mag.noise", mag_noise);
+  this->node->get_parameter("mag.min_noise", mag_min_noise);
+  this->node->get_parameter("mag.min_field", mag_min_field);
+  this->node->get_parameter("mag.max_residual", mag_max_residual);
 }
 
 void LIVMapper::initializeComponents(rclcpp::Node::SharedPtr &node) 
@@ -200,6 +274,25 @@ void LIVMapper::initializeComponents(rclcpp::Node::SharedPtr &node)
 
   voxelmap_manager->extT_ << VEC_FROM_ARRAY(extrinT);
   voxelmap_manager->extR_ << MAT_FROM_ARRAY(extrinR);
+
+  // Mirror the optional aux sensor config (disabled by default) into the voxel map manager
+  voxelmap_manager->aux_cfg_.gps_en = gps_en;
+  voxelmap_manager->aux_cfg_.baro_en = baro_en;
+  voxelmap_manager->aux_cfg_.mag_en = mag_en;
+  if (gps_extrinT.size() >= 3) voxelmap_manager->aux_cfg_.gps_extrinT << VEC_FROM_ARRAY(gps_extrinT);
+  if (baro_extrinT.size() >= 3) voxelmap_manager->aux_cfg_.baro_extrinT << VEC_FROM_ARRAY(baro_extrinT);
+  if (mag_extrinR.size() >= 9) voxelmap_manager->aux_cfg_.mag_extrinR << MAT_FROM_ARRAY(mag_extrinR);
+  voxelmap_manager->aux_cfg_.gps_noise = gps_noise.size() >= 3 ? gps_noise[0] : 1.0;
+  voxelmap_manager->aux_cfg_.gps_min_noise = gps_min_noise;
+  voxelmap_manager->aux_cfg_.gps_max_std = gps_max_std;
+  voxelmap_manager->aux_cfg_.gps_max_residual = gps_max_residual;
+  voxelmap_manager->aux_cfg_.baro_noise = baro_noise;
+  voxelmap_manager->aux_cfg_.baro_min_noise = baro_min_noise;
+  voxelmap_manager->aux_cfg_.baro_max_residual = baro_max_residual;
+  voxelmap_manager->aux_cfg_.mag_noise = mag_noise;
+  voxelmap_manager->aux_cfg_.mag_min_noise = mag_min_noise;
+  voxelmap_manager->aux_cfg_.mag_min_field = mag_min_field;
+  voxelmap_manager->aux_cfg_.mag_max_residual = mag_max_residual;
 
   if (!vk::camera_loader::loadFromRosNs(this->node, "camera", vio_manager->cam)) throw std::runtime_error("Camera model not correctly specified.");
 
@@ -306,6 +399,10 @@ void LIVMapper::initializeSubscribersAndPublishers(rclcpp::Node::SharedPtr &node
     sub_pcl = this->node->create_subscription<sensor_msgs::msg::PointCloud2>(lid_topic, MAX_LIDAR_BUFFER, std::bind(&LIVMapper::standard_pcl_cbk, this, std::placeholders::_1));
   }
   sub_imu = this->node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, MAX_IMU_BUFFER, std::bind(&LIVMapper::imu_cbk, this, std::placeholders::_1));
+  // Optional aux sensors: subscribers are created only when enabled
+  if (gps_en) sub_gps = this->node->create_subscription<sensor_msgs::msg::NavSatFix>(gps_topic, MAX_GPS_BUFFER, std::bind(&LIVMapper::gps_cbk, this, std::placeholders::_1));
+  if (baro_en) sub_baro = this->node->create_subscription<sensor_msgs::msg::FluidPressure>(baro_topic, MAX_BARO_BUFFER, std::bind(&LIVMapper::baro_cbk, this, std::placeholders::_1));
+  if (mag_en) sub_mag = this->node->create_subscription<sensor_msgs::msg::MagneticField>(mag_topic, MAX_MAG_BUFFER, std::bind(&LIVMapper::mag_cbk, this, std::placeholders::_1));
   if (enable_image_processing) {
     sub_img_compressed = this->node->create_subscription<sensor_msgs::msg::CompressedImage>(
       img_topic, MAX_IMG_BUFFER, std::bind(&LIVMapper::jpeg_callback, this, std::placeholders::_1));
@@ -529,6 +626,11 @@ void LIVMapper::handleLIO()
   }
 
   double t1 = omp_get_wtime();
+
+  if (gps_en || baro_en || mag_en)
+  {
+    voxelmap_manager->aux_meas_ = collectAuxMeasurements(LidarMeasures.last_lio_update_time);
+  }
 
   voxelmap_manager->StateEstimation(state_propagat);
   _state = voxelmap_manager->state_;
@@ -984,6 +1086,83 @@ void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr &msg_in)
     mtx_buffer_imu_prop.unlock();
   }
   sig_buffer.notify_all();
+}
+
+void LIVMapper::gps_cbk(const sensor_msgs::msg::NavSatFix::ConstSharedPtr &msg_in)
+{
+  if (!gps_en) return;
+  mtx_buffer.lock();
+  gps_buffer.push_back(msg_in);
+  gps_time_buffer.push_back(stamp2Sec(msg_in->header.stamp) + gps_time_offset);
+  if (gps_buffer.size() > MAX_GPS_BUFFER)
+  {
+    gps_buffer.pop_front();
+    gps_time_buffer.pop_front();
+    warnDropped("GPS");
+  }
+  mtx_buffer.unlock();
+  sig_buffer.notify_all();
+}
+
+void LIVMapper::baro_cbk(const sensor_msgs::msg::FluidPressure::ConstSharedPtr &msg_in)
+{
+  if (!baro_en) return;
+  mtx_buffer.lock();
+  baro_buffer.push_back(msg_in);
+  baro_time_buffer.push_back(stamp2Sec(msg_in->header.stamp) + baro_time_offset);
+  if (baro_buffer.size() > MAX_BARO_BUFFER)
+  {
+    baro_buffer.pop_front();
+    baro_time_buffer.pop_front();
+    warnDropped("baro");
+  }
+  mtx_buffer.unlock();
+  sig_buffer.notify_all();
+}
+
+void LIVMapper::mag_cbk(const sensor_msgs::msg::MagneticField::ConstSharedPtr &msg_in)
+{
+  if (!mag_en) return;
+  mtx_buffer.lock();
+  mag_buffer.push_back(msg_in);
+  mag_time_buffer.push_back(stamp2Sec(msg_in->header.stamp) + mag_time_offset);
+  if (mag_buffer.size() > MAX_MAG_BUFFER)
+  {
+    mag_buffer.pop_front();
+    mag_time_buffer.pop_front();
+    warnDropped("mag");
+  }
+  mtx_buffer.unlock();
+  sig_buffer.notify_all();
+}
+
+AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
+{
+  // Scaffolding only: drain all buffered aux messages with stamp <= t_end (newest kept implicitly
+  // by draining), but leave every has_* flag false — conversion/gating lands in later commits.
+  AuxMeasurement aux;
+  if (!gps_en && !baro_en && !mag_en) return aux;
+  mtx_buffer.lock();
+  while (!gps_buffer.empty() && gps_time_buffer.front() <= t_end)
+  {
+    aux.t = gps_time_buffer.front();
+    gps_buffer.pop_front();
+    gps_time_buffer.pop_front();
+  }
+  while (!baro_buffer.empty() && baro_time_buffer.front() <= t_end)
+  {
+    aux.t = baro_time_buffer.front();
+    baro_buffer.pop_front();
+    baro_time_buffer.pop_front();
+  }
+  while (!mag_buffer.empty() && mag_time_buffer.front() <= t_end)
+  {
+    aux.t = mag_time_buffer.front();
+    mag_buffer.pop_front();
+    mag_time_buffer.pop_front();
+  }
+  mtx_buffer.unlock();
+  return aux;
 }
 
 cv::Mat LIVMapper::getImageFromMsg(const sensor_msgs::msg::Image::ConstSharedPtr &img_msg)

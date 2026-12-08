@@ -5,6 +5,7 @@
 #include <cstdint> // for int64_t
 #include <limits>  // for std::numeric_limits
 #include <stdexcept> // for std::out_of_range
+#include <Eigen/Core>
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <geometry_msgs/msg/transform.hpp>
@@ -13,6 +14,11 @@
 #include <tf2/LinearMath/Quaternion.h>
 
 std::vector<int> convertToIntVectorSafe(const std::vector<int64_t>& int64_vector);
+
+// WGS84 LLA (lat/lon in degrees, alt in meters) -> local ENU (meters) relative to an
+// origin LLA, via ECEF. Used by the optional GPS pipeline (later commit); currently unused.
+Eigen::Vector3d llaToEnu(double lat_deg, double lon_deg, double alt_m,
+                         double origin_lat_deg, double origin_lon_deg, double origin_alt_m);
 
 inline double stamp2Sec(const builtin_interfaces::msg::Time& stamp)
 {
