@@ -1,5 +1,5 @@
 // utils.cpp
-#include <utils/utils.h>
+#include <utils/aux_math.h>
 #include <vector>
 #include <cstdint> // for int64_t
 #include <limits>  // for std::numeric_limits

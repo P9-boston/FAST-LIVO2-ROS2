@@ -15,13 +15,8 @@
 
 std::vector<int> convertToIntVectorSafe(const std::vector<int64_t>& int64_vector);
 
-// WGS84 LLA (lat/lon in degrees, alt in meters) -> local ENU (meters) relative to an
-// origin LLA, via ECEF. Used by the optional GPS pipeline (later commit); currently unused.
-Eigen::Vector3d llaToEnu(double lat_deg, double lon_deg, double alt_m,
-                         double origin_lat_deg, double origin_lon_deg, double origin_alt_m);
-
-// Wrap an angle to (-pi, pi]. Used by the optional compass (mag) yaw residual and later by GPS.
-double wrapToPi(double angle);
+// llaToEnu / wrapToPi live in aux_math.h (ROS-free, so the `utils` lib target can use them).
+#include <utils/aux_math.h>
 
 inline double stamp2Sec(const builtin_interfaces::msg::Time& stamp)
 {
