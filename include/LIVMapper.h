@@ -162,6 +162,12 @@ public:
   int gps_min_fix_status = 0;
   double gps_max_std = 5.0, gps_min_noise = 0.01, gps_max_residual = 20.0;
   vector<double> gps_noise;
+  // Latched local ENU origin for the GPS LLA->ENU conversion:
+  // gps_origin_lla_ = {lat [deg], lon [deg], alt [m]}. Set exactly once on the first valid
+  // fix: to that fix's own LLA when gps.set_origin_on_first_fix, else to the configured
+  // gps.origin_lat/lon/alt params; gps_origin_set_ latches it.
+  bool gps_origin_set_ = false;
+  double gps_origin_lla_[3] = {0.0, 0.0, 0.0};
   string baro_source;
   double baro_sea_level_pressure = 101325.0;
   bool baro_init_ref_en = false;

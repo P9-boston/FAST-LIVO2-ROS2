@@ -548,7 +548,33 @@ void VoxelMapManager::StateEstimation(StatesGroup &state_propagat)
 void VoxelMapManager::appendAuxResiduals(const StatesGroup &state_propagat, Eigen::MatrixXd &Hsub, Eigen::MatrixXd &Hsub_T_R_inv,
                                          Eigen::VectorXd &R_inv, Eigen::VectorXd &meas_vec, int row_start)
 {
-  // GPS (3 rows) residuals are added by a later commit; baro and mag are done here.
+  // Rows are laid out in the same order as n_aux in StateEstimation:
+  // gps (3 rows) FIRST at row_start..row_start+2, then baro (1 row), then mag (1 row).
+  if (aux_meas_.has_gps)
+  {
+    // GPS: 3-row position residual r = p_gps - (p + R*t_gps), t_gps = aux_cfg_.gps_extrinT
+    // (body-frame lever arm), p_gps = aux_meas_.p_gps (ENU). With the right SO(3) update
+    // R <- R*Exp(dth), p <- p + dp:  d(R t)/d(dth) = -R*[t]x,  so
+    //   H = dr/dx = [ R*[t_gps]x , -I3 ]  (3x6, cols = [dth, dp]),
+    // and meas_vec = -r per the convention of the point-to-plane loop above.
+    // (H verified numerically against finite differences of r(R*Exp(dth), p+dp).)
+    const V3D t_gps = aux_cfg_.gps_extrinT;
+    M3D t_crossmat;
+    t_crossmat << SKEW_SYM_MATRX(t_gps);
+    const M3D H_rot = state_propagat.rot_end * t_crossmat; // R*[t_gps]x (3x3)
+    const V3D r = aux_meas_.p_gps - (state_propagat.pos_end + state_propagat.rot_end * t_gps);
+    for (int k = 0; k < 3; ++k)
+    {
+      const int row = row_start + k;
+      const double r_inv = 1.0 / aux_meas_.R_gps(k, k);
+      R_inv(row) = r_inv;
+      Hsub.row(row) << H_rot(k, 0), H_rot(k, 1), H_rot(k, 2), (k == 0 ? -1.0 : 0.0), (k == 1 ? -1.0 : 0.0),
+          (k == 2 ? -1.0 : 0.0);
+      Hsub_T_R_inv.col(row) << H_rot(k, 0) * r_inv, H_rot(k, 1) * r_inv, H_rot(k, 2) * r_inv, (k == 0 ? -r_inv : 0.0),
+          (k == 1 ? -r_inv : 0.0), (k == 2 ? -r_inv : 0.0);
+      meas_vec(row) = -r[k];
+    }
+  }
   if (aux_meas_.has_baro)
   {
     // Barometric altimeter: 1-row residual on the z component of the baro position.
@@ -562,7 +588,8 @@ void VoxelMapManager::appendAuxResiduals(const StatesGroup &state_propagat, Eige
     t_crossmat << SKEW_SYM_MATRX(t_baro);
     const V3D A = e_z.transpose() * state_propagat.rot_end * t_crossmat; // e_z^T R [t_baro]x (1x3)
     const double r = aux_meas_.h_baro - (state_propagat.pos_end + state_propagat.rot_end * t_baro)[2];
-    const int row = row_start;
+    // Baro row follows the gps rows (gps comes first in n_aux).
+    const int row = row_start + (aux_meas_.has_gps ? 3 : 0);
     R_inv(row) = 1.0 / aux_meas_.var_baro;
     Hsub.row(row) << A[0], A[1], A[2], -e_z[0], -e_z[1], -e_z[2];
     Hsub_T_R_inv.col(row) << A[0] * R_inv(row), A[1] * R_inv(row), A[2] * R_inv(row), -e_z[0] * R_inv(row), -e_z[1] * R_inv(row),
@@ -572,7 +599,7 @@ void VoxelMapManager::appendAuxResiduals(const StatesGroup &state_propagat, Eige
   if (aux_meas_.has_mag)
   {
     // Magnetic compass: 1-row yaw residual r = wrapToPi(yaw_mag - psi(R)), psi(R) = atan2(R(1,0), R(0,0)).
-    // Rows are laid out in the same order as n_aux in StateEstimation: gps (3, later commit),
+    // Rows are laid out in the same order as n_aux in StateEstimation: gps (3),
     // then baro (1), then mag (1).
     const int row = row_start + (aux_meas_.has_gps ? 3 : 0) + (aux_meas_.has_baro ? 1 : 0);
     const M3D R = state_propagat.rot_end;

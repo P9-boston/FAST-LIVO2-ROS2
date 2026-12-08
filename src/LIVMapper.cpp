@@ -13,6 +13,7 @@ which is included as part of this source code package.
 #include "LIVMapper.h"
 #include <vikit/camera_loader.h>
 #include <boost/filesystem.hpp>
+#include <algorithm> // std::max (gps.min_noise floor)
 
 using namespace Sophus;
 LIVMapper::LIVMapper(rclcpp::Node::SharedPtr &node, std::string node_name, const rclcpp::NodeOptions & options)
@@ -1139,9 +1140,11 @@ void LIVMapper::mag_cbk(const sensor_msgs::msg::MagneticField::ConstSharedPtr &m
 AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
 {
   // Drain all buffered aux messages with stamp <= t_end, keeping the newest per sensor,
-  // then convert/gate. GPS conversion lands in a later commit; baro and mag are done here.
+  // then convert/gate (GPS, baro and mag are all handled here).
   AuxMeasurement aux;
   if (!gps_en && !baro_en && !mag_en) return aux;
+  sensor_msgs::msg::NavSatFix::ConstSharedPtr gps_newest;
+  double gps_newest_t = 0.0;
   sensor_msgs::msg::FluidPressure::ConstSharedPtr baro_newest;
   double baro_newest_t = 0.0;
   sensor_msgs::msg::MagneticField::ConstSharedPtr mag_newest;
@@ -1149,6 +1152,8 @@ AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
   mtx_buffer.lock();
   while (!gps_buffer.empty() && gps_time_buffer.front() <= t_end)
   {
+    gps_newest = gps_buffer.front();
+    gps_newest_t = gps_time_buffer.front();
     aux.t = gps_time_buffer.front();
     gps_buffer.pop_front();
     gps_time_buffer.pop_front();
@@ -1170,6 +1175,80 @@ AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
     mag_time_buffer.pop_front();
   }
   mtx_buffer.unlock();
+
+  if (gps_en && gps_newest)
+  {
+    // Fix-status gate: accept only status.status >= gps.min_fix_status (default 0 = STATUS_FIX).
+    if (gps_newest->status.status >= gps_min_fix_status)
+    {
+      // Per-axis std gate from position_covariance (ENU approx: diagonal entries [0],[4],[8])
+      // when the covariance type is known; COVARIANCE_TYPE_UNKNOWN (0) -> covariance not
+      // trusted, so the std gate is skipped (accept).
+      const auto &cov = gps_newest->position_covariance; // row-major 3x3, [m^2]
+      const bool cov_known = gps_newest->position_covariance_type != sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
+      bool std_ok = true;
+      if (cov_known)
+      {
+        std_ok = std::sqrt(cov[0]) <= gps_max_std && std::sqrt(cov[4]) <= gps_max_std && std::sqrt(cov[8]) <= gps_max_std;
+      }
+      if (std_ok)
+      {
+        // Local ENU origin, latched exactly once on the first valid fix (gps_origin_set_):
+        // the fix's own LLA when gps.set_origin_on_first_fix, else the configured
+        // gps.origin_lat/lon/alt params. All later fixes reuse the latched origin.
+        const bool first_valid_fix = !gps_origin_set_;
+        if (first_valid_fix)
+        {
+          if (gps_set_origin_on_first_fix)
+          {
+            gps_origin_lla_[0] = gps_newest->latitude;
+            gps_origin_lla_[1] = gps_newest->longitude;
+            gps_origin_lla_[2] = gps_newest->altitude;
+          }
+          else
+          {
+            gps_origin_lla_[0] = gps_origin_lat;
+            gps_origin_lla_[1] = gps_origin_lon;
+            gps_origin_lla_[2] = gps_origin_alt;
+          }
+          gps_origin_set_ = true;
+        }
+        // WGS84 LLA -> local ENU [m] relative to the origin (via ECEF).
+        const V3D p_gps_enu = llaToEnu(gps_newest->latitude, gps_newest->longitude, gps_newest->altitude,
+                                       gps_origin_lla_[0], gps_origin_lla_[1], gps_origin_lla_[2]);
+        V3D gps_t_body = V3D::Zero();
+        if (gps_extrinT.size() >= 3) gps_t_body << VEC_FROM_ARRAY(gps_extrinT);
+        // Optional one-shot position init on the FIRST valid fix only (guarded by
+        // first_valid_fix, which gps_origin_set_ latches): anchor the state position so the
+        // predicted antenna position matches this fix,
+        //   p_gps_enu = pos_end + rot_end * t_gps   =>   pos_end = p_gps_enu - rot_end * t_gps
+        // (rotation is not touched).
+        if (gps_init_position_en && first_valid_fix)
+        {
+          _state.pos_end = p_gps_enu - _state.rot_end * gps_t_body;
+        }
+        // Residual gate against the current state, component-wise: every axis of
+        // |p_gps_enu - (pos_end + rot_end*t_gps)| must be <= gps.max_residual, else skip this fix.
+        const V3D r_gps = p_gps_enu - (_state.pos_end + _state.rot_end * gps_t_body);
+        if (std::fabs(r_gps[0]) <= gps_max_residual && std::fabs(r_gps[1]) <= gps_max_residual &&
+            std::fabs(r_gps[2]) <= gps_max_residual)
+        {
+          // Noise: R_gps = diag(position_covariance[0],[4],[8]) when the covariance type is
+          // known, else gps.noise[0..2]; each diagonal entry floored by gps.min_noise.
+          M3D R_gps = M3D::Zero();
+          for (int i = 0; i < 3; ++i)
+          {
+            const double var = cov_known ? cov[4 * i] : (gps_noise.size() >= 3 ? gps_noise[i] : 1.0);
+            R_gps(i, i) = std::max(var, gps_min_noise);
+          }
+          aux.has_gps = true;
+          aux.p_gps = p_gps_enu;
+          aux.R_gps = R_gps;
+          aux.t = gps_newest_t;
+        }
+      }
+    }
+  }
 
   if (baro_en && baro_newest)
   {
