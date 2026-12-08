@@ -548,14 +548,27 @@ void VoxelMapManager::StateEstimation(StatesGroup &state_propagat)
 void VoxelMapManager::appendAuxResiduals(const StatesGroup &state_propagat, Eigen::MatrixXd &Hsub, Eigen::MatrixXd &Hsub_T_R_inv,
                                          Eigen::VectorXd &R_inv, Eigen::VectorXd &meas_vec, int row_start)
 {
-  // Scaffolding commit only: aux_meas_.has_* are all false here, so there is nothing to append.
-  // GPS (3 rows), baro (1 row) and mag (1 row) residuals are added by later commits.
-  (void)state_propagat;
-  (void)Hsub;
-  (void)Hsub_T_R_inv;
-  (void)R_inv;
-  (void)meas_vec;
-  (void)row_start;
+  // GPS (3 rows) and mag (1 row) residuals are added by later commits; baro is done here.
+  if (aux_meas_.has_baro)
+  {
+    // Barometric altimeter: 1-row residual on the z component of the baro position.
+    //   r = h_baro - (p + R*t_baro)_z,  t_baro = aux_cfg_.baro_extrinT (body-frame lever arm)
+    // With the right SO(3) update R <- R*Exp(dth), p <- p + dp:  d(R t)/d(dth) = -R*[t]x,
+    // so  H = dr/dx = [ e_z^T * R * [t_baro]x , -e_z^T ]  (1x6, cols = [dth, dp]),
+    // and meas_vec = -r per the convention of the point-to-plane loop above.
+    const V3D t_baro = aux_cfg_.baro_extrinT;
+    const V3D e_z(0.0, 0.0, 1.0);
+    M3D t_crossmat;
+    t_crossmat << SKEW_SYM_MATRX(t_baro);
+    const V3D A = e_z.transpose() * state_propagat.rot_end * t_crossmat; // e_z^T R [t_baro]x (1x3)
+    const double r = aux_meas_.h_baro - (state_propagat.pos_end + state_propagat.rot_end * t_baro)[2];
+    const int row = row_start;
+    R_inv(row) = 1.0 / aux_meas_.var_baro;
+    Hsub.row(row) << A[0], A[1], A[2], -e_z[0], -e_z[1], -e_z[2];
+    Hsub_T_R_inv.col(row) << A[0] * R_inv(row), A[1] * R_inv(row), A[2] * R_inv(row), -e_z[0] * R_inv(row), -e_z[1] * R_inv(row),
+        -e_z[2] * R_inv(row);
+    meas_vec(row) = -r;
+  }
 }
 
 void VoxelMapManager::TransformLidar(const Eigen::Matrix3d rot, const Eigen::Vector3d t, const PointCloudXYZI::Ptr &input_cloud,

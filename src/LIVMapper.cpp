@@ -1138,10 +1138,12 @@ void LIVMapper::mag_cbk(const sensor_msgs::msg::MagneticField::ConstSharedPtr &m
 
 AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
 {
-  // Scaffolding only: drain all buffered aux messages with stamp <= t_end (newest kept implicitly
-  // by draining), but leave every has_* flag false — conversion/gating lands in later commits.
+  // Drain all buffered aux messages with stamp <= t_end, keeping the newest per sensor,
+  // then convert/gate. GPS and mag conversion lands in later commits; baro is done here.
   AuxMeasurement aux;
   if (!gps_en && !baro_en && !mag_en) return aux;
+  sensor_msgs::msg::FluidPressure::ConstSharedPtr baro_newest;
+  double baro_newest_t = 0.0;
   mtx_buffer.lock();
   while (!gps_buffer.empty() && gps_time_buffer.front() <= t_end)
   {
@@ -1151,6 +1153,8 @@ AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
   }
   while (!baro_buffer.empty() && baro_time_buffer.front() <= t_end)
   {
+    baro_newest = baro_buffer.front();
+    baro_newest_t = baro_time_buffer.front();
     aux.t = baro_time_buffer.front();
     baro_buffer.pop_front();
     baro_time_buffer.pop_front();
@@ -1162,6 +1166,44 @@ AuxMeasurement LIVMapper::collectAuxMeasurements(double t_end)
     mag_time_buffer.pop_front();
   }
   mtx_buffer.unlock();
+
+  if (baro_en && baro_newest)
+  {
+    V3D baro_t_body = V3D::Zero();
+    if (baro_extrinT.size() >= 3) baro_t_body << VEC_FROM_ARRAY(baro_extrinT);
+    // Predicted baro height from the current state (IMU pos + lever arm in world).
+    const double h_pred = (_state.pos_end + _state.rot_end * baro_t_body)[2];
+    // Pressure -> altitude via the ISA troposphere model, inverted:
+    //   p = p0 * (1 - L*h/T0)^(g/(L*R))   =>   h = (T0/L) * (1 - (p/p0)^(L*R/g))
+    // with T0 = 288.15 K (sea-level standard temperature), L = 0.0065 K/m (lapse rate),
+    // R = 287.05 J/(kg*K) (specific gas constant of dry air), g = 9.81 m/s^2,
+    // p0 = baro.sea_level_pressure (Pa). Valid in the troposphere (h < 11 km).
+    const double T0 = 288.15, L = 0.0065, R_spec = 287.05, g = 9.81;
+    const double p = baro_newest->fluid_pressure; // [Pa]
+    const double p0 = baro_sea_level_pressure;    // [Pa]
+    double h = (T0 / L) * (1.0 - std::pow(p / p0, (L * R_spec) / g));
+    if (baro_init_ref_en)
+    {
+      // Anchor the baro altitude to the current estimated height on the first reading,
+      // so the measurement is relative to the start height; added to every h.
+      if (std::isnan(baro_alt_offset_)) baro_alt_offset_ = h - h_pred;
+      h += baro_alt_offset_;
+    }
+    // Variance: linearized dh/dp = -1/(rho*g) with rho = 1.225 kg/m^3 (sea-level density),
+    // so var_h = var_p / (rho*g)^2 when the message carries a variance, else baro.noise;
+    // floored with baro.min_noise.
+    const double rho = 1.225;
+    double var_h = (baro_newest->variance > 0.0) ? baro_newest->variance / ((rho * g) * (rho * g)) : baro_noise;
+    if (var_h < baro_min_noise) var_h = baro_min_noise;
+    // Gate against the predicted height so n_aux in StateEstimation stays consistent.
+    if (std::fabs(h - h_pred) <= baro_max_residual)
+    {
+      aux.has_baro = true;
+      aux.h_baro = h;
+      aux.var_baro = var_h;
+      aux.t = baro_newest_t;
+    }
+  }
   return aux;
 }
 
